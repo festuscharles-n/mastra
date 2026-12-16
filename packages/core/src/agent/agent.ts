@@ -9488,7 +9488,7 @@ export class Agent<
     if (resumeContext && options.outputProcessors === undefined && keptOutputProcessors) {
       options = { ...options, outputProcessors: keptOutputProcessors };
     }
-    const instructions = options.instructions || (await this.getInstructions({ requestContext }));
+    const instructions = options.instructions ?? (await this.getInstructions({ requestContext }));
     const mcpServerGuidance = getMcpServerGuidance({
       agentTools: await this.listTools({ requestContext, resolveWebSearch: false }),
       toolsets: options.toolsets,
