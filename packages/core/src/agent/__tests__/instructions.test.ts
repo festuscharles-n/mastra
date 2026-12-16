@@ -736,6 +736,90 @@ function instructionTests(version: 'v1' | 'v2') {
         expect(true).toBe(true);
       }
     });
+
+    it('should allow an empty string instructions override without falling back to default instructions', async () => {
+      const capturedPrompts: unknown[] = [];
+      const capturingModel =
+        version === 'v1'
+          ? new MockLanguageModelV1({
+              doGenerate: async options => {
+                capturedPrompts.push(options.prompt);
+                return {
+                  rawCall: { rawPrompt: null, rawSettings: {} },
+                  finishReason: 'stop',
+                  usage: { promptTokens: 10, completionTokens: 20 },
+                  text: 'ok',
+                };
+              },
+              doStream: async options => {
+                capturedPrompts.push(options.prompt);
+                return {
+                  stream: simulateReadableStream({
+                    chunks: [{ type: 'text-delta', textDelta: 'ok' }],
+                  }),
+                  rawCall: { rawPrompt: null, rawSettings: {} },
+                };
+              },
+            })
+          : new MockLanguageModelV2({
+              doGenerate: async options => {
+                capturedPrompts.push(options.prompt);
+                return {
+                  finishReason: 'stop',
+                  usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
+                  content: [{ type: 'text', text: 'ok' }],
+                  warnings: [],
+                };
+              },
+              doStream: async options => {
+                capturedPrompts.push(options.prompt);
+                return {
+                  warnings: [],
+                  stream: convertArrayToReadableStream([
+                    { type: 'stream-start', warnings: [] },
+                    { type: 'response-metadata', id: 'id-0', modelId: 'mock-model-id', timestamp: new Date(0) },
+                    { type: 'text-start', id: 'text-1' },
+                    { type: 'text-delta', id: 'text-1', delta: 'ok' },
+                    { type: 'text-end', id: 'text-1' },
+                    { type: 'finish', finishReason: 'stop', usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 } },
+                  ]),
+                };
+              },
+            });
+
+      const agent = new Agent({
+        id: 'empty-instructions-override-agent',
+        name: 'Empty Instructions Override Agent',
+        instructions: 'DEFAULT INSTRUCTIONS',
+        model: capturingModel,
+      });
+
+      const systemTexts = (prompt: unknown) =>
+        (Array.isArray(prompt) ? prompt : [])
+          .filter((m: any) => m?.role === 'system')
+          .map((m: any) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)));
+
+      if (version === 'v2') {
+        await agent.generate('hello', { instructions: '' });
+        expect(systemTexts(capturedPrompts[0])).not.toContain('DEFAULT INSTRUCTIONS');
+
+        await agent.generate('hello', { instructions: 'OVERRIDE INSTRUCTIONS' });
+        expect(systemTexts(capturedPrompts[1])).toContain('OVERRIDE INSTRUCTIONS');
+
+        await agent.generate('hello');
+        expect(systemTexts(capturedPrompts[2])).toContain('DEFAULT INSTRUCTIONS');
+
+        const streamResult = await agent.stream('hello', { instructions: '' });
+        await streamResult.consumeStream();
+        expect(systemTexts(capturedPrompts[3])).not.toContain('DEFAULT INSTRUCTIONS');
+      } else {
+        await agent.generateLegacy('hello', { instructions: '' });
+        expect(systemTexts(capturedPrompts[0])).not.toContain('DEFAULT INSTRUCTIONS');
+
+        await agent.generateLegacy('hello');
+        expect(systemTexts(capturedPrompts[1])).toContain('DEFAULT INSTRUCTIONS');
+      }
+    });
   });
 }
 
